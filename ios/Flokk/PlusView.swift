@@ -168,7 +168,9 @@ struct PlusView: View {
                 message = nil
             }
         } catch {
-            message = "Kjøpet ble ikke gjennomført. Du er ikke belastet."
+            message = Self.isLinkedElsewhere(error)
+                ? Self.linkedElsewhereMessage
+                : "Kjøpet ble ikke gjennomført. Du er ikke belastet."
         }
     }
 
@@ -183,9 +185,20 @@ struct PlusView: View {
                 message = "Fant ingen kjøp av Flokk Pluss på denne Apple-kontoen."
             }
         } catch {
-            message = "Kunne ikke gjenopprette kjøp. Prøv igjen senere."
+            message = Self.isLinkedElsewhere(error)
+                ? Self.linkedElsewhereMessage
+                : "Kunne ikke gjenopprette kjøp. Prøv igjen senere."
         }
     }
+
+    /// Kjøpet på denne Apple-kontoen hører til en annen Flokk-konto. RevenueCat flytter det ikke
+    /// (Restore Behavior: «Keep with original App User ID»), så Pluss følger kontoen som kjøpte.
+    private static func isLinkedElsewhere(_ error: Error) -> Bool {
+        (error as NSError).code == ErrorCode.receiptAlreadyInUseError.rawValue
+    }
+
+    private static let linkedElsewhereMessage =
+        "Flokk Pluss på denne Apple-kontoen er allerede knyttet til en annen Flokk-konto. Logg inn med den kontoen for å bruke Pluss."
 }
 
 private struct OptionRow: View {
