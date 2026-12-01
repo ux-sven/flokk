@@ -6,26 +6,34 @@ struct ProfileView: View {
     @Environment(AuthModel.self) private var auth
     @Environment(PushManager.self) private var push
     @State private var name = ""
+    /// Navnet slik det er lagret; feltet sammenlignes med dette for å vite om noe er endret.
+    @State private var savedName = ""
+    @FocusState private var editingName: Bool
+    /// Speiler fokuset, så verktøylinjen bytter knapper med en gang feltet får fokus
+    @State private var nameFocused = false
     @State private var saved = false
     @State private var error: String?
     @State private var busy = false
-    @State private var testResult: String?
-    @State private var testing = false
     @State private var confirmDelete = false
     @State private var deleteText = ""
     @State private var deleteError: String?
     @State private var plan: MyPlan?
     @State private var upgrading = false
     @State private var managing = false
+    @State private var showingBlocked = false
+
+    private var cleanName: String { name.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+    private var nameChanged: Bool { cleanName != savedName }
+    private var isEditing: Bool { nameFocused || nameChanged }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     HStack(spacing: 14) {
-                        AvatarView(name: name.isEmpty ? "?" : name, size: 56)
+                        AvatarView(name: savedName.isEmpty ? "?" : savedName, size: 56)
                         VStack(alignment: .leading) {
-                            Text(name.isEmpty ? "Uten navn" : name).font(.headline)
+                            Text(savedName.isEmpty ? "Uten navn" : savedName).font(.headline)
                             Text(auth.email ?? "").font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
@@ -33,8 +41,11 @@ struct ProfileView: View {
                 Section {
                     TextField("Visningsnavn", text: $name)
                         .textContentType(.name)
-                    Button(busy ? "Lagrer …" : "Lagre navn") { Task { await save() } }
-                        .disabled(busy || name.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .focused($editingName)
+                        .onChange(of: editingName) { _, focused in nameFocused = focused }
+                        .submitLabel(.done)
+                        .onSubmit { Task { await save() } }
+                        .onChange(of: name) { if nameChanged { saved = false; error = nil } }
                 } header: {
                     Text("Visningsnavn")
                 } footer: {
@@ -48,14 +59,6 @@ struct ProfileView: View {
                     case .authorized, .provisional, .ephemeral:
                         if push.registered {
                             Label("Varsler er på for denne telefonen", systemImage: "bell.badge.fill")
-                            Button(testing ? "Sender …" : "Send testvarsel") {
-                                Task {
-                                    testing = true
-                                    testResult = await push.sendTest()
-                                    testing = false
-                                }
-                            }
-                            .disabled(testing)
                         } else {
                             Label("Varsler er tillatt, men telefonen er ikke registrert ennå", systemImage: "bell.slash")
                         }
@@ -65,23 +68,47 @@ struct ProfileView: View {
                 } header: {
                     Text("Varsler")
                 } footer: {
-                    if let testResult { Text(testResult) }
-                    else if let e = push.lastError { Text(e) }
+                    if let e = push.lastError { Text(e) }
                 }
-                BlockedUsersSection()
-                Section {
-                    Button("Logg ut", role: .destructive) { Task { await auth.signOut() } }
-                }
+                AppearanceSection()
                 Section {
                     Link(destination: siteURL("/personvern")) {
                         Label("Personvernerklæring", systemImage: "hand.raised")
                     }
-                    Button(role: .destructive) { confirmDelete = true } label: {
-                        Label("Slett kontoen", systemImage: "trash")
+                }
+                Section {
+                    Button("Logg ut", role: .destructive) { Task { await auth.signOut() } }
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .refreshable { await load() }
+            .toolbar {
+                if isEditing {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Avbryt") {
+                            name = savedName
+                            error = nil
+                            editingName = false
+                        }
                     }
-                } footer: {
-                    if let deleteError { Text(deleteError).foregroundStyle(.red) }
-                    else { Text("Profilen, medlemskapene, stemmene og meldingene dine slettes for godt. Er du eier av en flokk med andre medlemmer, må du overføre eierskapet først.") }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(busy ? "Lagrer …" : "Lagre") { Task { await save() } }
+                            .disabled(busy || cleanName.isEmpty)
+                    }
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Button { showingBlocked = true } label: {
+                                Label("Blokkerte brukere", systemImage: "hand.raised.slash")
+                            }
+                            Divider()
+                            Button(role: .destructive) { confirmDelete = true } label: {
+                                Label("Slett kontoen …", systemImage: "trash")
+                            }
+                        } label: {
+                            Label("Flere valg", systemImage: "ellipsis")
+                        }
+                    }
                 }
             }
             .alert("Slette kontoen?", isPresented: $confirmDelete) {
@@ -89,9 +116,22 @@ struct ProfileView: View {
                 Button("Slett for godt", role: .destructive) { Task { await deleteAccount() } }
                 Button("Avbryt", role: .cancel) { deleteText = "" }
             } message: {
-                Text("Dette kan ikke angres. Skriv SLETT for å bekrefte.")
+                Text("Profilen, medlemskapene, stemmene og meldingene dine slettes for godt. Er du eier av en flokk med andre medlemmer, må du overføre eierskapet først. Dette kan ikke angres. Skriv SLETT for å bekrefte.")
+            }
+            .alert("Kontoen ble ikke slettet", isPresented: Binding(
+                get: { deleteError != nil },
+                set: { if !$0 { deleteError = nil } }
+            )) {
+                Button("OK", role: .cancel) { deleteError = nil }
+            } message: {
+                Text(deleteError ?? "")
             }
             .navigationTitle("Min profil")
+            .navigationDestination(isPresented: $showingBlocked) {
+                Form { BlockedUsersSection() }
+                    .navigationTitle("Blokkerte brukere")
+                    .navigationBarTitleDisplayMode(.inline)
+            }
             .task(id: PlusStore.shared.version) { await load() }
             .sheet(isPresented: $upgrading) { PlusView() }
             .manageSubscriptionsSheet(isPresented: $managing)
@@ -118,7 +158,9 @@ struct ProfileView: View {
         guard let uid = auth.userId else { return }
         struct Row: Decodable { let displayName: String }
         if let r: Row = try? await supabase.from("profiles").select("display_name").eq("id", value: uid).single().decoded() {
-            name = r.displayName
+            // Ikke overskriv det brukeren holder på å skrive
+            if !isEditing { name = r.displayName }
+            savedName = r.displayName
         }
         // nil hvis migrasjon 15 ikke er kjørt
         plan = try? await supabase.rpc("my_plan").decoded()
@@ -126,21 +168,27 @@ struct ProfileView: View {
 
     private func save() async {
         guard let uid = auth.userId else { return }
-        let clean = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let clean = cleanName
         guard !clean.isEmpty, clean.count <= 50 else {
             error = "Navnet må være 1–50 tegn."
             return
         }
+        guard clean != savedName else {
+            name = clean
+            editingName = false
+            return
+        }
         busy = true
-        saved = false
+        defer { busy = false }
         do {
             try await supabase.from("profiles").update(["display_name": clean]).eq("id", value: uid).execute()
+            savedName = clean
             name = clean
-            saved = true
             error = nil
+            editingName = false
+            saved = true
         } catch {
             self.error = "Kunne ikke lagre navnet."
         }
-        busy = false
     }
 }

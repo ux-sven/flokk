@@ -23,6 +23,7 @@ struct FlokkApp: App {
 
 struct RootView: View {
     @Environment(AuthModel.self) private var auth
+    @AppStorage(AppAppearance.storageKey) private var appearance: AppAppearance = .system
 
     var body: some View {
         Group {
@@ -35,6 +36,7 @@ struct RootView: View {
             }
         }
         .animation(.default, value: auth.userId)
+        .onAppear { appearance.apply() }
     }
 }
 
