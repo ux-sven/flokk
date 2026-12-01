@@ -3,9 +3,9 @@ import SwiftUI
 
 // Registrering og nytt passord i appen (App Store 4: innlogging og registrering skal skje i appen).
 //
-// Bekreftelseslenken i e-posten åpnes i nettleseren. Supabase bekrefter adressen før den sender
-// brukeren videre, så det holder å logge inn i appen etterpå. Nytt passord går med koden fra
-// e-posten ({{ .Token }} i malen «Reset Password» i Supabase), siden lenken ikke kan åpne appen.
+// Begge bruker koden fra e-posten ({{ .Token }} i malene «Confirm signup» og «Reset Password» i
+// Supabase), så brukeren slipper å forlate appen. Lenken i e-posten virker fortsatt: Supabase
+// bekrefter adressen før den sender brukeren til /konto/bekreftet på nett.
 
 private let minPassword = 8
 
@@ -39,6 +39,8 @@ struct RegisterView: View {
     @State private var error: String?
     @State private var busy = false
     @State private var sentTo: String?
+    @State private var code = ""
+    @State private var resent = false
 
     var body: some View {
         NavigationStack {
@@ -93,21 +95,68 @@ struct RegisterView: View {
     }
 
     private func confirmation(_ address: String) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 20) {
             Label("Bekreft e-postadressen din", systemImage: "envelope.badge")
                 .font(.title3.weight(.semibold))
-            Text("Vi har sendt en lenke til \(address). Trykk på den for å bekrefte adressen, og kom deretter tilbake hit og logg inn.")
+            Text("Vi har sendt en kode til \(address). Skriv den inn her for å fullføre registreringen.")
                 .foregroundStyle(.secondary)
-            Text("Finner du ikke e-posten? Sjekk søppelpost.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            FieldGroup {
+                TextField("Kode fra e-posten", text: $code)
+                    .textContentType(.oneTimeCode)
+                    .keyboardType(.numberPad)
+            }
+            if let error {
+                Text(error).font(.callout).foregroundStyle(.red)
+            }
             Button {
-                dismiss()
+                Task { await verify(address) }
             } label: {
-                Text("Til innlogging").frame(maxWidth: .infinity).padding(.vertical, 6)
+                Text(busy ? "Bekrefter …" : "Bekreft og logg inn").frame(maxWidth: .infinity).padding(.vertical, 6)
             }
             .prominentButton()
             .buttonBorderShape(.capsule)
+            .disabled(busy || code.isEmpty)
+
+            Button(resent ? "Ny kode er sendt" : "Send ny kode") { Task { await resend(address) } }
+                .font(.callout)
+                .disabled(busy || resent)
+
+            Text("Finner du ikke e-posten? Sjekk søppelpost. Du kan også trykke på lenken i e-posten og deretter logge inn her.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func verify(_ address: String) async {
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            try await supabase.auth.verifyOTP(
+                email: address,
+                token: code.trimmingCharacters(in: .whitespacesAndNewlines),
+                type: .signup
+            )
+            // Innlogget; appen bytter skjerm av seg selv
+            dismiss()
+        } catch {
+            self.error = "Koden er feil eller utløpt. Prøv igjen, eller be om en ny kode."
+        }
+    }
+
+    private func resend(_ address: String) async {
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            try await supabase.auth.resend(
+                email: address,
+                type: .signup,
+                emailRedirectTo: siteURL("/auth/callback?next=/konto/bekreftet")
+            )
+            resent = true
+        } catch {
+            self.error = authMessage(error, fallback: "Kunne ikke sende ny kode. Prøv igjen om litt.")
         }
     }
 
@@ -136,6 +185,7 @@ struct RegisterView: View {
             // «Confirm email» av: brukeren er logget inn med en gang, og appen bytter skjerm
             if response.session != nil { dismiss(); return }
             onCreated(address)
+            error = nil
             sentTo = address
         } catch {
             self.error = authMessage(error, fallback: "Kunne ikke opprette kontoen. Prøv igjen.")
