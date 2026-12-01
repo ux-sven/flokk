@@ -11,6 +11,13 @@ export async function GET(request: NextRequest) {
     const supabase = await createClient();
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) return NextResponse.redirect(new URL(next, origin));
+    // Lenken ble bestilt fra appen (eller en annen nettleser), så denne nettleseren mangler
+    // PKCE-nøkkelen. Supabase har likevel bekreftet e-postadressen før den sendte oss hit.
+    if (error.name === "AuthPKCECodeVerifierMissingError" || /code verifier/i.test(error.message)) {
+      const target = new URL("/konto/bekreftet", origin);
+      if (next === "/konto/nytt-passord") target.searchParams.set("passord", "1");
+      return NextResponse.redirect(target);
+    }
   }
 
   return NextResponse.redirect(new URL("/login?error=callback", origin));

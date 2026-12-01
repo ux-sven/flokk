@@ -6,6 +6,8 @@ struct LoginView: View {
     @State private var password = ""
     @State private var error: String?
     @State private var busy = false
+    @State private var registering = false
+    @State private var resetting = false
 
     var body: some View {
         ScrollView {
@@ -46,9 +48,9 @@ struct LoginView: View {
                 .disabled(busy || email.isEmpty || password.isEmpty)
 
                 HStack {
-                    Link("Opprett konto", destination: siteURL("/konto/registrer"))
+                    Button("Opprett konto") { registering = true }
                     Spacer()
-                    Link("Glemt passord?", destination: siteURL("/konto/glemt-passord"))
+                    Button("Glemt passord?") { resetting = true }
                 }
                 .font(.callout)
             }
@@ -56,6 +58,12 @@ struct LoginView: View {
             .padding(.top, 60)
         }
         .background(Color(.systemGroupedBackground))
+        .sheet(isPresented: $registering) {
+            RegisterView { created in email = created; password = "" }
+        }
+        .sheet(isPresented: $resetting) {
+            ResetPasswordView(initialEmail: email.trimmingCharacters(in: .whitespaces))
+        }
     }
 
     private func signIn() async {

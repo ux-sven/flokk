@@ -1,3 +1,4 @@
+import Supabase
 import RevenueCat
 import SwiftUI
 
@@ -13,6 +14,8 @@ struct PlusView: View {
     @State private var busy = false
     @State private var message: String?
     @State private var done = false
+    /// Brukeren har allerede Pluss (kjøpt tidligere eller gitt manuelt): ikke selg det på nytt.
+    @State private var alreadyPlus = false
 
     var body: some View {
         NavigationStack {
@@ -31,6 +34,10 @@ struct PlusView: View {
                         Label("Velkommen til Flokk Pluss!", systemImage: "checkmark.seal.fill")
                             .font(.headline)
                             .foregroundStyle(.tint)
+                    } else if alreadyPlus {
+                        Label("Du har allerede Flokk Pluss.", systemImage: "checkmark.seal.fill")
+                            .font(.headline)
+                            .foregroundStyle(.tint)
                     } else if loading {
                         ProgressView().frame(maxWidth: .infinity)
                     } else if packages.isEmpty {
@@ -44,7 +51,7 @@ struct PlusView: View {
                     if let message {
                         Text(message).font(.callout).foregroundStyle(.secondary)
                     }
-                    if !packages.isEmpty && !done { finePrint }
+                    if !packages.isEmpty && !done && !alreadyPlus { finePrint }
                 }
                 .padding(20)
             }
@@ -139,6 +146,10 @@ struct PlusView: View {
 
     private func load() async {
         defer { loading = false }
+        if let plan: MyPlan = try? await supabase.rpc("my_plan").decoded(), plan.plus {
+            alreadyPlus = true
+            return
+        }
         do {
             packages = try await store.packages()
             selected = packages.first { $0.packageType == .annual } ?? packages.first
